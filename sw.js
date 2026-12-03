@@ -1,5 +1,5 @@
 // offline: keep the app's files on the phone; when online, refresh them in the background
-const C = "vesselquiz-v5", FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const C = "vesselquiz-v7", FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(C).then(c => c.addAll(FILES.map(f => new Request(f, {cache: "reload"})))));
   self.skipWaiting();
