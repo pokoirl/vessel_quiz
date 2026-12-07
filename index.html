@@ -583,7 +583,7 @@ function ask(){
   const marks = isCase ? [] : [{v:c.it.v, col:"#e91e63"}];
   const tags = (q.first && stage(c) < 0 ? ' <span class="tag" style="background:#ffb300">NEW</span>' : '') + (c.tier>1?` <span class="tag" style="background:${TCOL[c.tier]}">T${c.tier}</span>`:"") + (q.practice?' <span class="tag" style="background:#6b7488">PRACTICE</span>':'');
   app.innerHTML = bar() + `<div class="q">${isCase ? "Which pattern is this?" : "Name the highlighted vessel"}${tags}</div>
-    ${isCase ? `<div class="hint">Type the variant vessel(s) you see — e.g. a replaced or aberrant vessel and where it comes from — or “normal”.</div>` : ""}
+    ${isCase ? `<div class="hint">Name the variant, or type “normal”.</div>` : ""}
     <div class="fig">${figSVG(c.u, marks, c.it.ci, isCase ? null : c.it.v)}</div>
     <form class="ans" id="af"><input id="inp" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="${isCase ? "variant vessel(s), or normal" : "type the name"}"><button>Check</button></form>
     <div class="row2"><button id="dk">Don't know</button></div><div class="fb" id="fb"></div>`;
@@ -602,7 +602,7 @@ function check(typed){
   if(q.type==="case") app.querySelector(".fig").innerHTML = figSVG(c.u, varMarks(c.u, c.it.ci, "#2e9d5b"), c.it.ci);
   else app.querySelector(".fig").innerHTML = figSVG(c.u, [{v:c.it.v, col: right ? "#2e9d5b" : "#e91e63"}], null, c.it.v);
   const cs = q.type==="case" ? c.u.cases[c.it.ci] : null;
-  const nm = q.type==="case" ? cs.ans + (cs.key && cs.key[0] !== "Normal" ? ` — variant: ${cs.key.join(" + ")}` : "") : (c.it.full || c.it.name);
+  const nm = q.type==="case" ? (cs.ans || (cs.key||[]).join(" + ")) : (c.it.full || c.it.name);
   const fb = document.getElementById("fb");
   fb.className = "fb " + (right ? "ok" : "bad");
   fb.innerHTML = (right ? "Right — " : (typed ? "Not quite. Answer: " : "Answer: ")) + nm + (typed && !right ? `<div class="typed">You typed: ${typed.replace(/</g,"&lt;")}</div>` : "");
