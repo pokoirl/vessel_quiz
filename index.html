@@ -73,6 +73,7 @@ h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute
 .learn small{display:block;font-weight:400;font-size:13px;color:var(--mute);margin-top:3px}
 select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#fff}
 .set{display:flex;align-items:center;justify-content:space-between;margin:10px 2px;font-size:14px}
+.vac{background:#fff8e7;border-color:#f3dc9c}
 .tag{font-size:11px;font-weight:700;color:#fff;border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:2px}
 </style>
 </head>
@@ -315,8 +316,8 @@ let S;
 // cards renamed in an update keep their progress
 const RENAMED = {"8.1–8.15|Azygos origin": "8.1–8.15|R ascending lumbar → azygos v.", "8.1–8.15|Hemiazygos origin": "8.1–8.15|L ascending lumbar → hemiazygos v.", "8.17|R ascending lumbar v. / subcostal v.": "8.17|R ascending lumbar → azygos v."};
 function migrate(){ for(const [o,n] of Object.entries(RENAMED)) if(S.c[o]){ if(!S.c[n]) S.c[n] = S.c[o]; delete S.c[o] } }
-function load(){ try{ S = JSON.parse(localStorage.getItem(KEY)) }catch(e){} S = S || {}; S.c = S.c || {}; S.xp = S.xp||0; S.days = S.days||[]; S.newPerDay = S.newPerDay||15; S.newLog = S.newLog||{}; S.offAdd = S.offAdd||{}; S.offRemove = S.offRemove||{}; migrate(); }
-function load2(){ S.c = S.c || {}; S.xp = S.xp||0; S.days = S.days||[]; S.newPerDay = S.newPerDay||15; S.newLog = S.newLog||{}; S.offAdd = S.offAdd||{}; S.offRemove = S.offRemove||{}; migrate(); }
+function load(){ try{ S = JSON.parse(localStorage.getItem(KEY)) }catch(e){} S = S || {}; S.c = S.c || {}; S.xp = S.xp||0; S.days = S.days||[]; S.newPerDay = S.newPerDay||15; S.newLog = S.newLog||{}; S.offAdd = S.offAdd||{}; S.offRemove = S.offRemove||{}; S.vacLog = S.vacLog||{}; migrate(); }
+function load2(){ S.c = S.c || {}; S.xp = S.xp||0; S.days = S.days||[]; S.newPerDay = S.newPerDay||15; S.newLog = S.newLog||{}; S.offAdd = S.offAdd||{}; S.offRemove = S.offRemove||{}; S.vacLog = S.vacLog||{}; migrate(); }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)) }catch(e){} }
 load();
 
@@ -352,7 +353,7 @@ function fmt(s){ return pd(s).toLocaleDateString(undefined,{weekday:"short",day:
 // streak counts working days only: a day off never breaks it
 function streak(){ const set = new Set(S.days); let n=0; const d=new Date();
   if(!set.has(ds(d))) d.setDate(d.getDate()-1);
-  for(let g=0; g<3650; g++){ const k=ds(d); if(set.has(k)){ if(!isOff(k)) n++ } else if(!isOff(k)) break; d.setDate(d.getDate()-1) }
+  for(let g=0; g<3650; g++){ const k=ds(d); if(set.has(k)){ if(!isOff(k)) n++ } else if(!isOff(k) && !inAnyVac(k)) break; d.setDate(d.getDate()-1) }
   return n }
 
 // one-time repair (v8): new vessels missed on first sight and not yet re-checked were due the next study day; move them one study day later
@@ -374,6 +375,75 @@ if(!S.mig10){ const F = "2026-12-04";
     slideLater(F, since ? (x => x.due <= t0) : null);
   }
   S.mig10 = 1; save() }
+// ---------------- vacation mode
+// Vacation weekdays: no new cards, a small fixed set of reviews (the cards you'd lose most by the return day), skipped days don't pile up.
+// Weekends/holidays inside it stay plain days off. After it, the cards that waited are spread over the first 5 study days, new cards at half pace.
+const VAC_CAPS = [5,10,15,20];
+function dplus(k, n){ const d = pd(k); d.setDate(d.getDate()+n); return ds(d) }
+function ddiff(a, b){ return Math.round((pd(b) - pd(a)) / 864e5) }
+const vacOn = k => !!(S.vac && !S.vac.post && k >= S.vac.start && k <= S.vac.end);
+const vacWeekday = k => vacOn(k) && !isOff(k);
+const vacReturn = () => nextWork(dplus(S.vac.end, 1));       // first study day after the last vacation day
+function inAnyVac(k){ return (S.vacHist||[]).concat(S.vac ? [S.vac] : []).some(v => k >= v.start && k <= v.end) }
+function vacWeekdays(a, b){ let n = 0; for(let k = a; k <= b; k = dplus(k,1)) if(!isOff(k)) n++; return n }
+// stability in calendar days (rungs count study days: x 7/5); R = FSRS forgetting curve, 90% at t = S
+function stab(x){ return x.rl ? 1 : Math.max(1, INTERVAL[x.s]) * 7/5 }
+function stabNext(x){ return Math.max(1, INTERVAL[x.rl ? x.s : Math.min(INTERVAL.length-1, Math.max(2, x.s+1))]) * 7/5 }
+const Rc = (t, s) => Math.pow(1 + 19/81 * t / s, -0.5);
+function vacDone(){ return S.vacLog[today()] || 0 }
+function vacSet(){ // today's vacation reviews, highest value first: value = R_now x (R_rev - R_skip) at the return day
+  const t0 = today(), ret = vacReturn(), tr = Math.max(1, ddiff(t0, ret)), room = Math.max(0, S.vac.cap - vacDone());
+  if(!room) return [];
+  return ALL.filter(c => { const x = st(c); return x && x.due <= ret && x.t !== t0 })
+    .map(c => { const x = st(c), s = stab(x), last = x.t || dplus(x.due, -Math.round(s)), tn = Math.max(0, ddiff(last, t0)), rn = Rc(tn, s);
+      return {c, v: rn * Math.max(0, Rc(tr, stabNext(x)) - Rc(tn + tr, s))} })
+    .sort((a,b) => b.v - a.v).slice(0, room).map(o => o.c);
+}
+function vacSpread(){ // back: every card due by the first spread day goes over 5 study days, youngest first
+  const t0 = today(), ret = vacReturn(), first = nextWork(ret > t0 ? ret : t0);
+  const D = [first]; while(D.length < 5) D.push(nextWork(dplus(D[D.length-1], 1)));
+  const pile = Object.values(S.c).filter(x => x.due <= first).sort((a,b) => stab(a) - stab(b) || a.due.localeCompare(b.due));
+  pile.forEach((x,i) => { x.due = D[Math.floor(i * D.length / pile.length)] });
+  S.vac.post = D; S.vac.pile = pile.length; save();
+}
+function vacTick(){ // runs each time the home screen opens
+  if(!S.vac) return;
+  if(!S.vac.post && today() > S.vac.end) vacSpread();
+  if(S.vac.post && today() > S.vac.post[S.vac.post.length-1]){
+    S.lastVac = {start:S.vac.start, end:S.vac.end}; S.vacHist = (S.vacHist||[]).concat([S.lastVac]); delete S.vac; save() }
+}
+function vacBack(){ const y = dplus(today(), -1); if(y < S.vac.start){ delete S.vac; save(); return } S.vac.end = y; vacSpread() }
+const vacPost = () => !!(S.vac && S.vac.post && today() <= S.vac.post[S.vac.post.length-1]);
+function newCap(){ return vacPost() ? Math.ceil(S.newPerDay/2) : S.newPerDay }
+function vacBlock(){
+  const v = S.vac, post = v && v.post, cur = v && !post, cap = cur ? v.cap : (S.vacCap || 10);
+  let b = `<details style="margin:14px 2px"><summary style="font-weight:700">🏖 Vacation mode${post ? " · back, spreading the pile" : cur ? ` · ${fmt(v.start)} → ${fmt(v.end)}` : ""}</summary>`;
+  if(post) return b + `<p class="note" style="margin:6px 0">Back from vacation — the cards that waited are spread until ${fmt(post[post.length-1])}. A new vacation can be set after that.</p></details>`;
+  const inp = 'style="font:inherit;padding:6px;border:1px solid var(--line);border-radius:8px"';
+  b += `<p class="note" style="margin:6px 0">For a long break. Weekends and holidays stay off. On vacation weekdays: no new cards, only a few reviews (the ones you'd lose most by your first day back); a skipped day doesn't pile up. Afterwards the cards that waited are spread over your first 5 study days, with new cards at half pace.</p>
+    <div class="set"><span>From</span><input type="date" id="vfrom" value="${cur?v.start:""}" ${inp}></div>
+    <div class="set"><span>To (last day off)</span><input type="date" id="vto" value="${cur?v.end:""}" ${inp}></div>
+    <div class="set"><span>Cards per vacation weekday</span><select id="vcap">${VAC_CAPS.map(n=>`<option ${n===cap?"selected":""}>${n}</option>`).join("")}</select></div>
+    <div class="lbl" id="vinfo" style="margin:4px 2px"></div>
+    <div class="set"><span></span><span><button class="pill" id="vset">${cur?"Update":"Set vacation"}</button>${cur?` <button class="pill" id="vcancel">Cancel it</button>`:""}</span></div></details>`;
+  return b;
+}
+function vacWire(){
+  const f = document.getElementById("vfrom"); if(!f) return;
+  const t = document.getElementById("vto"), c = document.getElementById("vcap"), info = document.getElementById("vinfo");
+  const upd = () => { const a = f.value, z = t.value;
+    if(!a || !z) info.textContent = "Pick the first and last day."; else if(z < a) info.textContent = "The last day is before the first.";
+    else { const n = vacWeekdays(a, z); info.textContent = `${n} weekday${n===1?"":"s"} · ~${n * +c.value} cards in all` } };
+  f.oninput = t.oninput = c.onchange = upd; upd();
+  document.getElementById("vset").onclick = () => { const a = f.value, z = t.value;
+    if(!a || !z || z < a) return alert("Pick a first and a last day (last ≥ first).");
+    if(z < today()) return alert("The last day is already past.");
+    S.vacCap = +c.value; S.vac = {start:a, end:z, cap:+c.value}; save(); home() };
+  const x = document.getElementById("vcancel"); if(x) x.onclick = () => {
+    if(S.vac.start < today()){ if(confirm("The vacation has already started. End it now and spread the waiting cards over the next 5 study days?")){ vacBack(); home() } return }
+    if(confirm("Cancel this vacation?")){ delete S.vac; save(); home() } };
+}
+
 // ---------------- cards
 const ALL = []; DATA.forEach((u,ui) => u.items.forEach((it,ii) => ALL.push({u, it, ui, ii, tier:u.tier||1,
   k: (u.kind==="var" ? "var:"+u.num+"|"+it.kind+":" : u.num+((u.tier||1)>1?"#"+u.tier:"")+"|") + it.name})));
@@ -448,10 +518,11 @@ function nextNew(n){ // tier 1 first (study order); tier 2 once all of tier 1 is
 }
 function buildSession(opt){
   opt = opt || {};
+  if(opt.vac) return shuffle(vacSet()).map(c => ({c, type: c.it.kind==="case" ? "case" : "type", vac:true}));   // vacation weekday: today's set, no new cards
   // one session = everything due + all of today's new vessels (the limit counts vessels, not screens)
   const src = opt.ahead ? aheadCards() : dueCards();
   const due = opt.ahead ? src.slice(0, 30) : src;
-  const room = (offToday() && !opt.learnNew) ? 0 : Math.max(0, S.newPerDay - newToday());
+  const room = (offToday() && !opt.learnNew) ? 0 : Math.max(0, newCap() - newToday());
   const fresh = nextNew(room);
   // questions only: reviews and new vessels mixed (new ones spread through the session)
   const Q = shuffle(due).map(c => ({c, type: c.it.kind==="case" ? "case" : "type"}));
@@ -504,7 +575,8 @@ function tierBox(list, name, sub, locked){
     <div class="mbar"><i style="width:${100*C.m/C.t}%;background:#2e9d5b"></i><i style="width:${100*C.r/C.t}%;background:#8bc34a"></i><i style="width:${100*C.l/C.t}%;background:#ffb300"></i></div>
     <div class="lbl">${sub}</div></div>` }
 function home(){
-  const C = counts(TIER[1]), due = dueCards().length, nleft = Math.max(0, S.newPerDay - newToday());
+  vacTick();
+  const C = counts(TIER[1]), due = dueCards().length, nleft = Math.max(0, newCap() - newToday());
   const daysIntro = Math.ceil(C.n / S.newPerDay);
   const lastIntro = plusWorkDays(Math.max(0, daysIntro-1));
   const finish = (() => { const d = pd(lastIntro); let k = 0; while(k < 1+3+7+16+1){ d.setDate(d.getDate()+1); if(!isOff(ds(d))) k++ } return ds(d) })();
@@ -514,23 +586,33 @@ function home(){
   h += tierBox(TIER[2], TNAME[2], `Second-order branches + the variants you meet on CTA. ${nUnl(2)}/${regs(2).length} regions unlocked — opens per region at 80% solid tier 1; new cards start once all of tier 1 is introduced.`, nUnl(2)===0);
   h += tierBox(TIER[3], TNAME[3], `Deep branches, dangerous anastomoses, cord supply, embolisation variants. ${nUnl(3)}/${regs(3).length} regions unlocked — opens per region at 80% solid tier 2; new cards start once all of tier 2 is introduced.`, nUnl(3)===0);
   h += `<div class="legend" style="margin:-4px 2px 12px"><span><b style="background:#2e9d5b"></b>mastered</span><span><b style="background:#8bc34a"></b>reviewing</span><span><b style="background:#ffb300"></b>learning</span><span><b style="background:#e3e6ee"></b>not seen</span><span>🥉 tier 1 seen · 🥈 tier 1 mastered · 🥇 tiers 1+2 · 💎 all three</span></div>`;
-  const off = offToday();
+  const off = offToday(), vday = vacWeekday(today());
   const availN = nextNew(1e6).length;   // new vessels currently allowed (tier 1, or unlocked tier 2)
   const todo = off ? 0 : Math.min(due, ROUND) + Math.min(nleft, Math.max(0, ROUND - Math.min(due,ROUND)), availN);
   const ahead = aheadCards().length;
   if(off){
-    const nm = holidayName(today()) || (pd(today()).getDay()%6===0 ? "Weekend" : "Day off");
+    const nm = vacOn(today()) ? "Weekend (vacation)" : (holidayName(today()) || (pd(today()).getDay()%6===0 ? "Weekend" : "Day off"));
     h += `<div class="ringbox" style="background:#eef7ff;border-color:#cfe3fb"><b>🌴 Day off — ${nm}</b><div class="lbl">Nothing is due. Next study day: ${fmt(nextWork(ds(new Date(Date.now()+864e5))))}.</div></div>`;
+    if(!vacOn(today())){
     h += ahead ? `<button class="big" id="ahead" style="background:#1e88e5">Review ahead (optional)<small>${ahead} card${ahead===1?"":"s"} coming up in the next 2 study days${due?` · ${due} overdue`:""}</small></button>` : "";
     if(S.offAdd[today()]) h += `<button class="big" id="undooff" style="background:#fff;color:var(--ink);border:1px solid var(--line)">Study today after all<small>cancels the day off — the schedule slides back</small></button>`;
-    h += availN ? `<button class="big" id="newanyway" style="background:#fff;color:var(--ink);border:1px solid var(--line)">Learn new ones anyway<small>uses today's ${S.newPerDay} new — they'll come back on study days</small></button>` : "";
+    h += availN ? `<button class="big" id="newanyway" style="background:#fff;color:var(--ink);border:1px solid var(--line)">Learn new ones anyway<small>uses today's ${newCap()} new — they'll come back on study days</small></button>` : "";
+    }
+  } else if(vday){
+    const done = vacDone(), pick = vacSet().length;
+    h += `<div class="ringbox vac"><b>🏖 Vacation mode — until ${fmt(S.vac.end)}</b><div class="lbl">No new cards. ${S.vac.cap} cards a weekday, chosen as the ones you'd lose most by ${fmt(vacReturn())}. Skipping a day costs nothing — it doesn't pile up.</div></div>`;
+    h += pick ? `<button class="big" id="vgo" style="background:#c77d00">Today's ${pick} card${pick===1?"":"s"}<small>about ${Math.max(2, Math.round(pick*0.5))} minutes · ${done} done today</small></button>`
+              : `<button class="big" style="background:#2e9d5b">Done for today ✓<small>${done ? done+" done today. " : ""}Enjoy the vacation.</small></button>`;
+    h += `<button class="big" id="vback" style="background:#fff;color:var(--ink);border:1px solid var(--line)">I'm back — end vacation now<small>the pile is spread over your next 5 study days, starting today</small></button>`;
   } else {
-    h += todo ? `<button class="big" id="go">Study now<small>${due} due for review · ${Math.min(nleft, availN)} new left today</small></button>`
+    if(vacPost()) h += `<div class="ringbox vac"><b>Back from vacation</b><div class="lbl">The ${S.vac.pile} cards that waited are spread until ${fmt(S.vac.post[S.vac.post.length-1])}; new cards at half pace until then.</div></div>`;
+    h += todo ? `<button class="big" id="go">Study now<small>${due} due for review · ${Math.min(nleft, availN)} new left today${vacPost()?" (half pace after the vacation)":""}</small></button>`
               : `<button class="big" id="go" style="background:#2e9d5b">All done for today ✓<small>Next reviews on the next study day. Extra practice below doesn't change the schedule.</small></button>`;
     if(!todo && ahead) h += `<button class="big" id="ahead" style="background:#1e88e5">Review ahead (optional)<small>${ahead} card${ahead===1?"":"s"} coming up in the next 2 study days</small></button>`;
     h += `<button class="big" id="mkoff" style="background:#fff;color:var(--ink);border:1px solid var(--line)">🌴 Make today a day off<small>${due ? due+" review"+(due===1?"":"s")+" move to " : "next study day: "}${fmt(nextWork(ds(new Date(Date.now()+864e5))))} · everything after slides one study day</small></button>`;
   }
   h += `<div class="set"><span>New vessels per study day</span><select id="npd">${[5,10,15,20,30].map(n=>`<option ${n===S.newPerDay?"selected":""}>${n}</option>`).join("")}</select></div>`;
+  h += vacBlock();
   const groups = {}; DATA.forEach(u => (groups[u.unit] = groups[u.unit]||[]).push(u));
   for(const [name, list] of Object.entries(groups)){
     const md = medal(name);
@@ -548,10 +630,10 @@ function home(){
     <p class="note" style="margin:6px 0">Weekends are always off. Religious holidays are estimates — fix them here when the dates are announced. Tap a date to switch it on/off.</p>
     ${up.slice(0,30).map(k => `<div class="set" style="margin:4px 0"><span>${fmt(k)} · ${holidayName(k)||"(holiday removed)"}</span><button class="pill" data-tog="${k}">${isOff(k)?"off ✓":"study day"}</button></div>`).join("")}
     <div class="set"><input type="date" id="addd" style="font:inherit;padding:6px;border:1px solid var(--line);border-radius:8px"><button class="pill" id="addb">Add day off</button></div></details>`;
-  h += `<p class="note">Progression: tier 1 (must know) first, region by region. A region's tier 2 (vascular imaging) opens once 80% of its tier-1 cards are solid; its tier 3 (interventional) once 80% of its tier-2 cards are solid. New cards of a tier start only after the whole tier below has been introduced. Variant sets give two kinds of cards: “which pattern is this?” on an unlabelled case, and “which vessel?” on the variant drawing. How it works: every card is a question — type the name of the highlighted vessel (or, on variant sets, the variant you see). A new vessel's first miss doesn't count against you; it comes back a few cards later. Each right answer pushes the next review further out (1 → 3 → 7 → 16 → 35 days); reviews never land on weekends or holidays — they move to the next study day. On days off nothing is due, but you can review ahead. A new vessel you miss but get right on its repeat in the same session comes back in 2 study days; otherwise a wrong answer brings it back the next study day and repeats it in the same session. The checker accepts typos, abbreviations (ICA, SMA, GDA…), a./artery, R/right and any word order, but not the wrong side, sup/inf, replaced/accessory or a wrong origin; if it rejects a correct answer, tap “I was right”. “Mastered” = still right after a 16-day gap. Tapping a unit gives extra practice that doesn't move the schedule. Progress stays in this browser on this device.</p>`;
+  h += `<p class="note">Progression: tier 1 (must know) first, region by region. A region's tier 2 (vascular imaging) opens once 80% of its tier-1 cards are solid; its tier 3 (interventional) once 80% of its tier-2 cards are solid. New cards of a tier start only after the whole tier below has been introduced. Variant sets give two kinds of cards: “which pattern is this?” on an unlabelled case, and “which vessel?” on the variant drawing. How it works: every card is a question — type the name of the highlighted vessel (or, on variant sets, the variant you see). A new vessel's first miss doesn't count against you; it comes back a few cards later. Each right answer pushes the next review further out (1 → 3 → 7 → 16 → 35 days); reviews never land on weekends or holidays — they move to the next study day. On days off nothing is due, but you can review ahead. A new vessel you miss but get right on its repeat in the same session comes back in 2 study days; otherwise a wrong answer brings it back the next study day and repeats it in the same session. The checker accepts typos, abbreviations (ICA, SMA, GDA…), a./artery, R/right and any word order, but not the wrong side, sup/inf, replaced/accessory or a wrong origin; if it rejects a correct answer, tap “I was right”. “Mastered” = still right after a 16-day gap. Vacation mode (settings above): on vacation weekdays there are no new cards, only a small set of reviews chosen by how much each card would fade by your first day back (young, fast-fading cards first; near-forgotten and solid ones are left to wait); skipped days don't pile up, and the streak doesn't break. When you're back, the cards that waited are spread over 5 study days, youngest first, with new cards at half pace. Tapping a unit gives extra practice that doesn't move the schedule. Progress stays in this browser on this device.</p>`;
   h += `<div class="set" style="margin-top:14px"><span>Progress backup</span><span><button class="pill" id="bkp">Save backup</button> <button class="pill" id="rstr">Restore</button></span></div><input type="file" id="rfile" accept=".json,application/json" style="display:none">`;
   h += `<button class="big" id="rst" style="background:#fff;color:#c62828;border:1px solid var(--line);margin-top:14px">Reset all progress<small>keeps your days off and new-per-day setting</small></button>
-    <p class="note" style="text-align:center">v14 · 7 Dec 2026 · Redrawn: intrarenal arteries, peroneal vv.</p>`;
+    <p class="note" style="text-align:center">v15 · 7 Dec 2026 · Vacation mode</p>`;
   app.innerHTML = h;
   document.getElementById("bkp").onclick = () => { const b = new Blob([JSON.stringify(S)], {type:"application/json"}), l = document.createElement("a");
     l.href = URL.createObjectURL(b); l.download = "vessel-quiz-backup-" + today() + ".json"; document.body.appendChild(l); l.click(); l.remove() };
@@ -560,8 +642,13 @@ function home(){
   rf.onchange = () => { const f = rf.files[0]; if(!f) return; f.text().then(t => { let o; try{ o = JSON.parse(t) }catch(e){ return alert("Not a Vessel Quiz backup file.") }
     if(!o || typeof o.c !== "object") return alert("Not a Vessel Quiz backup file.");
     if(confirm("Replace the progress on this phone with this backup (" + Object.keys(o.c).length + " cards)?")){ S = o; load2(); save(); home() } }) };
-  document.getElementById("rst").onclick = () => { if(confirm("Erase ALL vessel progress on this phone?") && confirm("Really? This cannot be undone.")){ S.c = {}; S.xp = 0; S.days = []; S.newLog = {}; save(); home() } };
+  document.getElementById("rst").onclick = () => { if(confirm("Erase ALL vessel progress on this phone?") && confirm("Really? This cannot be undone.")){ S.c = {}; S.xp = 0; S.days = []; S.newLog = {}; S.vacLog = {}; save(); home() } };
   const g = document.getElementById("go"); if(g) g.onclick = () => { if(todo) run(buildSession()) };
+  const vg = document.getElementById("vgo"); if(vg) vg.onclick = () => run(buildSession({vac:true}));
+  const vb = document.getElementById("vback"); if(vb) vb.onclick = () => {
+    if(!vb.dataset.sure){ vb.dataset.sure = 1; vb.style.background = "#fff3e0"; vb.firstChild.textContent = "Tap again to end the vacation"; return }
+    vacBack(); home() };
+  vacWire();
   const a = document.getElementById("ahead"); if(a) a.onclick = () => run(buildSession({ahead:true}));
   const nw = document.getElementById("newanyway"); if(nw) nw.onclick = () => run(buildSession({learnNew:true}));
   const mo = document.getElementById("mkoff"); if(mo) mo.onclick = () => {
@@ -585,7 +672,7 @@ function varMarks(u, ci, col){ const cs = u.cases[ci]; return cs.parts.filter(i 
 function ask(){
   const q = Q[qi], c = q.c, isCase = q.type==="case";
   const marks = isCase ? [] : allV(c.it).map(v => ({v, col:"#e91e63"}));
-  const tags = (q.first && stage(c) < 0 ? ' <span class="tag" style="background:#ffb300">NEW</span>' : '') + (c.tier>1?` <span class="tag" style="background:${TCOL[c.tier]}">T${c.tier}</span>`:"") + (q.practice?' <span class="tag" style="background:#6b7488">PRACTICE</span>':'');
+  const tags = (q.first && stage(c) < 0 ? ' <span class="tag" style="background:#ffb300">NEW</span>' : '') + (c.tier>1?` <span class="tag" style="background:${TCOL[c.tier]}">T${c.tier}</span>`:"") + (q.practice?' <span class="tag" style="background:#6b7488">PRACTICE</span>':'') + (q.vac?' <span class="tag" style="background:#c77d00">VACATION</span>':'');
   app.innerHTML = bar() + `<div class="q">${isCase ? "Which pattern is this?" : "Name the highlighted vessel"}${tags}</div>
     ${isCase ? `<div class="hint">Name the variant, or type “normal”.</div>` : ""}
     <div class="fig">${figSVG(c.u, marks, c.it.ci, isCase ? null : allV(c.it))}</div>
@@ -630,6 +717,7 @@ function commit(q){ // the result only counts when you move on (so "I was right"
     const s = S.c[c.k] || {s:0, due:today(), lapses:0, rv:0};
     if(!wasNew && !q.retry){ const n = rvOf(s); s.rv = right ? n + 1 : n }
     if(wasNew) S.newLog[today()] = newToday()+1;
+    if(!q.retry && vacWeekday(today())) S.vacLog[today()] = vacDone()+1;   // vacation cap (same-session retries don't count)
     // s = rung on the ladder INTERVAL; rl = "relearning": a miss puts in a next-day check, then the ladder resumes at s
     if(q.retry){ if(right && s.nm === today()) s.due = addDays(2) }    // new card missed, then right on its repeat today: check in 2 study days (like Anki Again → Good)
     else if(right && wasNew){ s.s = 3; s.due = addDays(7) }              // known on first sight: skip 1 and 3 days
@@ -640,7 +728,7 @@ function commit(q){ // the result only counts when you move on (so "I was right"
     else { s.lapses = (s.lapses||0)+1; s.s = Math.max(1, s.s-2); s.rl = 1; s.due = addDays(1) }  // lapse: tomorrow, then 2 rungs down
     s.t = today();
     S.c[c.k] = s;
-    if(!right && (q.n||0) < 2) Q.splice(Math.min(Q.length, qi+4), 0, {c, type:q.type, retry:true, n:(q.n||0)+1});
+    if(!right && (q.n||0) < 2) Q.splice(Math.min(Q.length, qi+4), 0, {c, type:q.type, retry:true, vac:q.vac, n:(q.n||0)+1});
   }
   if(right) S.xp += q.practice ? 5 : 10;
   if(!S.days.includes(today())) S.days.push(today());
@@ -656,9 +744,11 @@ function end(){
   app.innerHTML = `<div class="end"><div style="font-size:40px">${news.length?"🏆":asked && score/asked>=.8?"🎉":"💪"}</div><div class="score">${score}/${asked}</div>
   ${news.length?`<div class="ringbox" style="text-align:left">${news.join("<br>")}</div>`:""}
   <p>🔥 ${streak()}-day streak · tier 1 ${Math.round(100*C.m/C.t)}% mastered</p>
-  ${!offToday() && (due || (S.newPerDay-newToday()>0 && C.n)) ? `<button class="big" id="again">Another 10<small>${due} still due</small></button>` : `<p><b>Done for today.</b> Next reviews on ${fmt(nextWork(ds(new Date(Date.now()+864e5))))}.</p>`}
+  ${vacWeekday(today()) ? (vacSet().length ? `<button class="big" id="vagain" style="background:#c77d00">Rest of today's set<small>${vacSet().length} left · ${vacDone()} done today</small></button>` : `<p><b>Today's vacation set is done.</b> Enjoy the break.</p>`)
+  : !offToday() && (due || (newCap()-newToday()>0 && C.n)) ? `<button class="big" id="again">Another 10<small>${due} still due</small></button>` : `<p><b>Done for today.</b> Next reviews on ${fmt(nextWork(ds(new Date(Date.now()+864e5))))}.</p>`}
   <button class="big" style="background:#fff;color:var(--ink);border:1px solid var(--line)" id="h">Home</button></div>`;
   const a = document.getElementById("again"); if(a) a.onclick = () => run(buildSession());
+  const va = document.getElementById("vagain"); if(va) va.onclick = () => run(buildSession({vac:true}));
   document.getElementById("h").onclick = home;
 }
 home();
