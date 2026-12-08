@@ -1,5 +1,5 @@
 // Vessel Quiz offline copy. Bump CACHE on every update so phones fetch the new version.
-const CACHE = "vesselquiz-v17";
+const CACHE = "vesselquiz-v18";
 const FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", e => {
