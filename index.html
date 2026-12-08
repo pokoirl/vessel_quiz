@@ -307,9 +307,10 @@ const MX = (() => {
 const LETTERS = ["A","B","C","D","E","F"], MARK = ["#e91e63","#1e88e5","#f9a825","#43a047","#8e24aa","#00897b"];
 const KEY = "vesselquiz.v2";
 const ROUND = 10;
-// stage -> days until next review after a correct answer at that stage
-const INTERVAL = [0, 1, 3, 7, 16, 35, 75, 150];
-const MASTER = 5;   // stage 5 = recalled correctly after a 16-day gap
+// stage -> study days until the next review after a correct answer at that stage
+// v16: right answers space out like Anki's Easy (first gap ~6 study days ≈ 8 calendar days, then ×3)
+const INTERVAL = [0, 1, 3, 6, 20, 55, 140, 300];
+const MASTER = 5;   // stage 5 = recalled correctly after a 20-study-day gap
 
 // ---------------- storage
 let S;
@@ -366,6 +367,9 @@ function slideLater(k, only){ for(const x of Object.values(S.c)) if(x.due >= k &
 function slideEarlier(k){ for(const x of Object.values(S.c)) if(x.due > k && !(x.t && x.t >= k)){ const d = pd(x.due); do d.setDate(d.getDate()-1); while(isOff(ds(d))); x.due = ds(d) } }
 function makeOff(k, name){ if(isOff(k)) return; delete S.offRemove[k]; S.offAdd[k] = name || "Day off"; slideLater(k); save() }
 function makeStudy(k){ if(!isOff(k)) return; delete S.offAdd[k]; if(FIXED[k.slice(5)] || RELIG[k]) S.offRemove[k] = 1; if(isOff(k)){ save(); return } slideEarlier(k); save() }
+// one-time repair (v16): cards already on the ladder get the longer Easy-style gap counted from their last answer (never earlier than before)
+function plusFrom(k, n){ const d = pd(k); let i=0; while(i<n){ d.setDate(d.getDate()+1); if(!isOff(ds(d))) i++ } return ds(d) }
+if(!S.mig16){ for(const x of Object.values(S.c)) if(!x.rl && x.t && x.s >= 3){ const nd = plusFrom(x.t, INTERVAL[x.s]); if(nd > x.due) x.due = nd } S.mig16 = 1; save() }
 // one-time repair (v10): Friday 4 Dec 2026 was missed, not studied — count it as a day off and slide the schedule one study day
 if(!S.mig10){ const F = "2026-12-04";
   if(Object.keys(S.c).length && !isOff(F) && !S.days.includes(F) && today() >= F){
@@ -630,10 +634,10 @@ function home(){
     <p class="note" style="margin:6px 0">Weekends are always off. Religious holidays are estimates — fix them here when the dates are announced. Tap a date to switch it on/off.</p>
     ${up.slice(0,30).map(k => `<div class="set" style="margin:4px 0"><span>${fmt(k)} · ${holidayName(k)||"(holiday removed)"}</span><button class="pill" data-tog="${k}">${isOff(k)?"off ✓":"study day"}</button></div>`).join("")}
     <div class="set"><input type="date" id="addd" style="font:inherit;padding:6px;border:1px solid var(--line);border-radius:8px"><button class="pill" id="addb">Add day off</button></div></details>`;
-  h += `<p class="note">Progression: tier 1 (must know) first, region by region. A region's tier 2 (vascular imaging) opens once 80% of its tier-1 cards are solid; its tier 3 (interventional) once 80% of its tier-2 cards are solid. New cards of a tier start only after the whole tier below has been introduced. Variant sets give two kinds of cards: “which pattern is this?” on an unlabelled case, and “which vessel?” on the variant drawing. How it works: every card is a question — type the name of the highlighted vessel (or, on variant sets, the variant you see). A new vessel's first miss doesn't count against you; it comes back a few cards later. Each right answer pushes the next review further out (1 → 3 → 7 → 16 → 35 days); reviews never land on weekends or holidays — they move to the next study day. On days off nothing is due, but you can review ahead. A new vessel you miss but get right on its repeat in the same session comes back in 2 study days; otherwise a wrong answer brings it back the next study day and repeats it in the same session. The checker accepts typos, abbreviations (ICA, SMA, GDA…), a./artery, R/right and any word order, but not the wrong side, sup/inf, replaced/accessory or a wrong origin; if it rejects a correct answer, tap “I was right”. “Mastered” = still right after a 16-day gap. Vacation mode (settings above): on vacation weekdays there are no new cards, only a small set of reviews chosen by how much each card would fade by your first day back (young, fast-fading cards first; near-forgotten and solid ones are left to wait); skipped days don't pile up, and the streak doesn't break. When you're back, the cards that waited are spread over 5 study days, youngest first, with new cards at half pace. Tapping a unit gives extra practice that doesn't move the schedule. Progress stays in this browser on this device.</p>`;
+  h += `<p class="note">Progression: tier 1 (must know) first, region by region. A region's tier 2 (vascular imaging) opens once 80% of its tier-1 cards are solid; its tier 3 (interventional) once 80% of its tier-2 cards are solid. New cards of a tier start only after the whole tier below has been introduced. Variant sets give two kinds of cards: “which pattern is this?” on an unlabelled case, and “which vessel?” on the variant drawing. How it works: every card is a question — type the name of the highlighted vessel (or, on variant sets, the variant you see). A new vessel's first miss doesn't count against you; it comes back a few cards later. Each right answer pushes the next review further out (1 → 3 → 6 → 20 → 55 study days, like Anki's Easy); reviews never land on weekends or holidays — they move to the next study day. On days off nothing is due, but you can review ahead. A new vessel you miss but get right on its repeat in the same session comes back in 2 study days; otherwise a wrong answer brings it back the next study day and repeats it in the same session. The checker accepts typos, abbreviations (ICA, SMA, GDA…), a./artery, R/right and any word order, but not the wrong side, sup/inf, replaced/accessory or a wrong origin; if it rejects a correct answer, tap “I was right”. “Mastered” = still right after a 20-study-day gap. Vacation mode (settings above): on vacation weekdays there are no new cards, only a small set of reviews chosen by how much each card would fade by your first day back (young, fast-fading cards first; near-forgotten and solid ones are left to wait); skipped days don't pile up, and the streak doesn't break. When you're back, the cards that waited are spread over 5 study days, youngest first, with new cards at half pace. Tapping a unit gives extra practice that doesn't move the schedule. Progress stays in this browser on this device.</p>`;
   h += `<div class="set" style="margin-top:14px"><span>Progress backup</span><span><button class="pill" id="bkp">Save backup</button> <button class="pill" id="rstr">Restore</button></span></div><input type="file" id="rfile" accept=".json,application/json" style="display:none">`;
   h += `<button class="big" id="rst" style="background:#fff;color:#c62828;border:1px solid var(--line);margin-top:14px">Reset all progress<small>keeps your days off and new-per-day setting</small></button>
-    <p class="note" style="text-align:center">v15 · 7 Dec 2026 · Vacation mode</p>`;
+    <p class="note" style="text-align:center">v16 · 8 Dec 2026 · Easy-style spacing</p>`;
   app.innerHTML = h;
   document.getElementById("bkp").onclick = () => { const b = new Blob([JSON.stringify(S)], {type:"application/json"}), l = document.createElement("a");
     l.href = URL.createObjectURL(b); l.download = "vessel-quiz-backup-" + today() + ".json"; document.body.appendChild(l); l.click(); l.remove() };
@@ -720,7 +724,7 @@ function commit(q){ // the result only counts when you move on (so "I was right"
     if(!q.retry && vacWeekday(today())) S.vacLog[today()] = vacDone()+1;   // vacation cap (same-session retries don't count)
     // s = rung on the ladder INTERVAL; rl = "relearning": a miss puts in a next-day check, then the ladder resumes at s
     if(q.retry){ if(right && s.nm === today()) s.due = addDays(2) }    // new card missed, then right on its repeat today: check in 2 study days (like Anki Again → Good)
-    else if(right && wasNew){ s.s = 3; s.due = addDays(7) }              // known on first sight: skip 1 and 3 days
+    else if(right && wasNew){ s.s = 3; s.due = addDays(INTERVAL[3]) }    // known on first sight: straight to the Easy gap
     else if(right && s.rl){ delete s.rl; s.due = addDays(INTERVAL[s.s]) } // passed the next-day check: resume 2 rungs down
     else if(right){ s.s = Math.min(INTERVAL.length-1, Math.max(2, s.s+1)); s.due = addDays(INTERVAL[s.s]) }
     else if(wasNew){ s.s = 2; s.rl = 1; s.nm = today(); s.due = addDays(1) }  // new and missed: tomorrow (2 study days if the repeat is right), then 3, 7, 16...
